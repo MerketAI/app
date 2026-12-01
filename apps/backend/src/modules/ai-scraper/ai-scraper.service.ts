@@ -126,7 +126,7 @@ export class AiScraperService {
   }
 
   // Fetch competitor data
-  async fetchCompetitorData(
+  private async fetchCompetitorDataCharged(
     userId: string,
     dto: FetchCompetitorDto,
   ): Promise<{
@@ -219,7 +219,7 @@ export class AiScraperService {
   }
 
   // Fetch product suggestions
-  async fetchProductSuggestions(
+  private async fetchProductSuggestionsCharged(
     userId: string,
     dto: FetchProductsDto,
   ): Promise<{
@@ -292,7 +292,7 @@ export class AiScraperService {
   }
 
   // Fetch service suggestions
-  async fetchServiceSuggestions(
+  private async fetchServiceSuggestionsCharged(
     userId: string,
     dto: FetchServicesDto,
   ): Promise<{
@@ -365,7 +365,7 @@ export class AiScraperService {
   }
 
   // Fetch audience insights
-  async fetchAudienceInsights(
+  private async fetchAudienceInsightsCharged(
     userId: string,
     dto: FetchAudiencesDto,
   ): Promise<{
@@ -438,7 +438,7 @@ export class AiScraperService {
   }
 
   // Fetch brand suggestions
-  async fetchBrandSuggestions(
+  private async fetchBrandSuggestionsCharged(
     userId: string,
     dto: FetchBrandDto,
   ): Promise<{
@@ -513,7 +513,7 @@ export class AiScraperService {
   }
 
   // Scan business URL to extract company information
-  async scanBusinessUrl(
+  private async scanBusinessUrlCharged(
     userId: string,
     dto: ScanBusinessUrlDto,
   ): Promise<{
@@ -607,5 +607,51 @@ export class AiScraperService {
     } catch (error: any) {
       return { success: false, creditsUsed, error: error.message };
     }
+  }
+
+  // Credits are taken before a lookup starts (so a clinic can't start one it can't
+  // afford), and given back when the lookup fails: a provider that isn't configured,
+  // an invalid provider, or a provider error should not cost anything.
+  private async refundOnFailure<T extends { success: boolean; creditsUsed: number }>(
+    userId: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const result = await run();
+    if (result.success || !result.creditsUsed) return result;
+    try {
+      await this.prisma.subscription.update({
+        where: { userId },
+        data: { creditsRemaining: { increment: result.creditsUsed } },
+      });
+    } catch (error: any) {
+      // Report the failed lookup either way; a refund error must not hide it.
+      console.error(`ai-scraper: could not refund ${result.creditsUsed} credits to ${userId}: ${error?.message}`);
+      return result;
+    }
+    return { ...result, creditsUsed: 0 };
+  }
+
+  fetchCompetitorData(userId: string, dto: FetchCompetitorDto) {
+    return this.refundOnFailure(userId, () => this.fetchCompetitorDataCharged(userId, dto));
+  }
+
+  fetchProductSuggestions(userId: string, dto: FetchProductsDto) {
+    return this.refundOnFailure(userId, () => this.fetchProductSuggestionsCharged(userId, dto));
+  }
+
+  fetchServiceSuggestions(userId: string, dto: FetchServicesDto) {
+    return this.refundOnFailure(userId, () => this.fetchServiceSuggestionsCharged(userId, dto));
+  }
+
+  fetchAudienceInsights(userId: string, dto: FetchAudiencesDto) {
+    return this.refundOnFailure(userId, () => this.fetchAudienceInsightsCharged(userId, dto));
+  }
+
+  fetchBrandSuggestions(userId: string, dto: FetchBrandDto) {
+    return this.refundOnFailure(userId, () => this.fetchBrandSuggestionsCharged(userId, dto));
+  }
+
+  scanBusinessUrl(userId: string, dto: ScanBusinessUrlDto) {
+    return this.refundOnFailure(userId, () => this.scanBusinessUrlCharged(userId, dto));
   }
 }
