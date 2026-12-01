@@ -91,8 +91,8 @@ export class AiPageService {
 
     try {
       const response = await this.anthropic.messages.create({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 8000,
+        model: 'claude-sonnet-5-5',
+        max_tokens: 16000,
         messages: [
           {
             role: 'user',
@@ -180,8 +180,8 @@ The HTML should be:
 
     try {
       const response = await this.anthropic.messages.create({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 4000,
+        model: 'claude-sonnet-5-5',
+        max_tokens: 16000,
         messages: [
           {
             role: 'user',
