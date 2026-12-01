@@ -91,8 +91,8 @@ export class SerperClaudeProvider extends BaseAiScraperProvider {
     const client = new this.Anthropic({ apiKey: this.anthropicApiKey });
 
     const response = await client.messages.create({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 4096,
+      model: 'claude-sonnet-5-5',
+      max_tokens: 16000,
       messages: [
         {
           role: 'user',
@@ -106,8 +106,9 @@ Respond with valid JSON only, no markdown or explanations.`,
       ],
     });
 
-    const content = response.content[0];
-    if (content.type !== 'text') {
+    // Newer models return thinking blocks before the text, so content[0] is not the answer.
+    const content = response.content.find((block: { type: string }) => block.type === 'text');
+    if (!content) {
       throw new Error('Unexpected response type from Claude');
     }
 

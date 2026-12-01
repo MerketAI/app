@@ -169,8 +169,8 @@ export class FirecrawlClaudeProvider extends BaseAiScraperProvider {
       : content;
 
     const response = await client.messages.create({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 4096,
+      model: 'claude-sonnet-5-5',
+      max_tokens: 16000,
       messages: [
         {
           role: 'user',
@@ -184,8 +184,9 @@ Respond with valid JSON only, no markdown or explanations.`,
       ],
     });
 
-    const responseContent = response.content[0];
-    if (responseContent.type !== 'text') {
+    // Newer models return thinking blocks before the text, so content[0] is not the answer.
+    const responseContent = response.content.find((block: { type: string }) => block.type === 'text');
+    if (!responseContent) {
       throw new Error('Unexpected response type from Claude');
     }
 
