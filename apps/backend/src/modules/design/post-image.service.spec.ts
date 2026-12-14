@@ -202,7 +202,7 @@ describe('PostImageService.compose with the Quick Care picture library', () => {
       renderer: { renderToImage: jest.fn().mockResolvedValue({ renderer: 'puppeteer', buffer: Buffer.from('png') }) },
       library: { store: jest.fn().mockImplementation(async (_u: string, _f: any, filing: any) => ({ id: filing.kind, url: `http://cdn.test/${filing.kind}` })) },
       subs: { consumeCredits: jest.fn().mockResolvedValue({}) },
-      designer: { isAvailable: jest.fn().mockResolvedValue(false) },
+      designer: { isAvailable: jest.fn().mockResolvedValue(false), design: jest.fn() } as { isAvailable: jest.Mock; design: jest.Mock },
       stock: { choose: jest.fn().mockResolvedValue(pick), commit: jest.fn().mockResolvedValue('stock-asset') },
     };
     const service = new PostImageService(deps.prisma as any, deps.images as any, deps.renderer as any, deps.library as any, deps.subs as any, deps.designer as any, deps.stock as any);
@@ -261,6 +261,49 @@ describe('PostImageService.compose with the Quick Care picture library', () => {
       expect(stock.choose).not.toHaveBeenCalled();
       expect(images.generate).toHaveBeenCalledTimes(1);
     }
+  });
+
+  describe('designer mode', () => {
+    const designed = { buffer: Buffer.from('designed'), model: 'gpt-image', attempts: 1, verification: { ok: true, transcript: 'T', imagery: 'a mosquito net', problems: [] } };
+    const designerOn = (deps: any) => {
+      deps.designer.isAvailable = jest.fn().mockResolvedValue(true);
+      deps.designer.design = jest.fn().mockResolvedValue(designed);
+    };
+
+    it('designs around a library picture, recorded but not charged as a picture', async () => {
+      const deps = make();
+      designerOn(deps);
+      const fetchSpy = jest.spyOn(require('./designer.service'), 'fetchInputImage').mockResolvedValue(Buffer.from('photo'));
+      const result = await deps.service.compose('u1', { ...brief, mode: 'designer', libraryTopic: 'dengue' });
+      expect(fetchSpy).toHaveBeenCalledWith('https://cdn.test/library/global/health-issue/dengue/1080/dengue-03.jpg');
+      expect(deps.designer.design.mock.calls[0][0]).toMatchObject({ photo: Buffer.from('photo') });
+      expect(deps.stock.commit).toHaveBeenCalledTimes(1);
+      expect(deps.images.generate).not.toHaveBeenCalled();
+      expect(deps.subs.consumeCredits).toHaveBeenCalledWith('u1', 'DESIGN_GENERATE');
+      expect(deps.subs.consumeCredits).not.toHaveBeenCalledWith('u1', 'ARTWORK_LIBRARY');
+      expect(result.sizes[0].made.pictureSource).toBe('library');
+      expect(result.warnings.join(' ')).toContain('Quick Care library');
+      fetchSpy.mockRestore();
+    });
+
+    it('lets the image model draw when the library picture cannot be fetched, and records nothing', async () => {
+      const deps = make();
+      designerOn(deps);
+      const fetchSpy = jest.spyOn(require('./designer.service'), 'fetchInputImage').mockRejectedValue(new Error('404'));
+      const result = await deps.service.compose('u1', { ...brief, mode: 'designer', libraryTopic: 'dengue' });
+      expect(deps.designer.design.mock.calls[0][0].photo).toBeUndefined();
+      expect(deps.stock.commit).not.toHaveBeenCalled();
+      expect(result.warnings.join(' ')).toContain('could not be used');
+      fetchSpy.mockRestore();
+    });
+
+    it('draws its own picture without a named topic', async () => {
+      const deps = make();
+      designerOn(deps);
+      await deps.service.compose('u1', { ...brief, mode: 'designer' });
+      expect(deps.stock.choose).not.toHaveBeenCalled();
+      expect(deps.designer.design.mock.calls[0][0].photo).toBeUndefined();
+    });
   });
 
   it('still reuses a named library asset first', async () => {

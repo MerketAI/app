@@ -13,7 +13,12 @@ import { campaignFromFolder, isBookableUrl, qrBox, qrPlatePage, qrSpaceWords, qr
 import * as sharp from 'sharp';
 import { createHash } from 'crypto';
 import { scriptFonts } from './templates/tokens';
-import { StockImageService } from './stock-image.service';
+import { StockImageService, StockPick } from './stock-image.service';
+
+/** Identifies a post for the picture library: asking again for the same post keeps its picture. */
+export function stockBriefKey(input: { libraryTopic?: string; headline: string }): string {
+  return createHash('sha256').update(`${input.libraryTopic}|${input.headline}`).digest('hex').slice(0, 16);
+}
 
 type Artwork = { url: string; libraryId?: string; provider: string; cached: boolean; warnings: string[]; scene: string; focus?: { x?: number; y?: number } };
 
@@ -252,15 +257,25 @@ export class PostImageService {
       // A library picture being reused becomes the photograph the design is built around.
       const reused = input.artworkId ? await this.library.get(userId, input.artworkId) : null;
       if (reused && !['image', 'gif'].includes(reused.mediaType)) throw new BadRequestException('That library asset is not a picture.');
+      // Otherwise a reviewed Quick Care library picture for the topic, so the image model
+      // designs around a proven photograph instead of inventing one. Designing costs the
+      // same either way, so the picture itself is not charged.
+      const stockPick = reused ? null : await this.chooseStock(userId, input, direction, themeId, colour);
       const [logo, references, photo] = await Promise.all([
         logoUrl && input.logo !== 'none' ? fetchInputImage(logoUrl).catch((e) => { warnings.push(`The logo could not be used: ${e.message}`); return undefined; }) : undefined,
         Promise.all((input.referenceUrls || []).slice(0, 3).map((u) => fetchInputImage(u).catch(() => null))).then((list) => list.filter(Boolean) as Buffer[]),
-        reused ? fetchInputImage(reused.url).catch((e) => { warnings.push(`The library picture could not be used (${e.message}); a new one was drawn.`); return undefined; }) : undefined,
+        reused || stockPick
+          ? fetchInputImage((reused || stockPick)!.url).catch((e) => { warnings.push(`The library picture could not be used (${e.message}); a new one was drawn.`); return undefined; })
+          : undefined,
       ]);
+      if (photo && stockPick) {
+        await this.stock!.commit(userId, stockPick, stockBriefKey(input));
+        warnings.push(`Designed around a reviewed picture from the Quick Care library (${stockPick.topic.replace(/-/g, ' ')}). Ask for a new picture if it doesn't suit.`);
+      }
       const picture = direction
         ? composeArtPrompt({ ...direction, subject: this.imageGeneration.sanitiseSubject(direction.subject).subject }, theme)
         : undefined;
-      designerInputs = { logo, references, picture, photo, photoScene: photo ? reused?.scene || undefined : undefined };
+      designerInputs = { logo, references, picture, photo, photoScene: photo ? (reused ? reused.scene : stockPick?.scene) || undefined : undefined };
     }
 
     const sizes: RenderedSize[] = [];
@@ -454,6 +469,12 @@ export class PostImageService {
     return sharp(image).composite([{ input: rounded, left: box.left, top: box.top }]).png().toBuffer();
   }
 
+  /** A library picture for the post's named topic, or null to draw one. Records nothing. */
+  private async chooseStock(userId: string, input: PostImageInput, direction: ArtDirection | undefined, themeId: ThemeId, colour: string): Promise<StockPick | null> {
+    if (!this.stock || !input.libraryTopic || input.libraryTopic === 'none' || input.newPicture) return null;
+    return this.stock.choose(userId, { topic: input.libraryTopic, briefKey: stockBriefKey(input), theme: themeId, direction, brandColour: colour });
+  }
+
   /** The layout engine's picture: a library pick, or generated from the art direction. */
   private async resolveArtwork(
     userId: string,
@@ -466,8 +487,8 @@ export class PostImageService {
     filing: { folder?: string; tags?: string[] },
   ): Promise<Artwork> {
     let artwork: Artwork;
-    let stockPick: Awaited<ReturnType<StockImageService['choose']>> = null;
-    const briefKey = createHash('sha256').update(`${input.libraryTopic}|${input.headline}`).digest('hex').slice(0, 16);
+    let stockPick: StockPick | null = null;
+    const briefKey = stockBriefKey(input);
     if (input.artworkId) {
       const picked = await this.library.get(userId, input.artworkId);
       if (!['image', 'gif'].includes(picked.mediaType)) {
@@ -481,19 +502,10 @@ export class PostImageService {
         warnings: ['Reused a picture from the library (no new image charge).'],
         scene: picked.scene || input.scene || '',
       };
-    } else if (
-      this.stock && input.libraryTopic && input.libraryTopic !== 'none' && !input.newPicture &&
-      (stockPick = await this.stock.choose(userId, {
-        topic: input.libraryTopic,
-        briefKey,
-        theme: themeId,
-        direction,
-        brandColour: colour,
-      }))
-    ) {
+    } else if ((stockPick = await this.chooseStock(userId, input, direction, themeId, colour))) {
       // Charged before anything is recorded, so a refused charge leaves no trace.
       if (!stockPick.repeat) await this.subscriptions.consumeCredits(userId, 'ARTWORK_LIBRARY');
-      const libraryId = await this.stock.commit(userId, stockPick, briefKey);
+      const libraryId = await this.stock!.commit(userId, stockPick, briefKey);
       artwork = {
         url: stockPick.url,
         libraryId,
