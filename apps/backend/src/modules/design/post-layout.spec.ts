@@ -46,9 +46,24 @@ describe('buildPostLayout', () => {
   it('keeps text out of a placement safe area', () => {
     const story = resolveSpec({ spec: 'instagram-story' });
     const html = buildPostLayout({ ...base, spec: story, headline: 'H', footerLines: ['Clinic'] });
-    // Column starts below the app's top bar; footer sits above the reply bar.
+    // Column starts below the app's top bar.
     expect(html).toMatch(new RegExp(`\\.col\\{[^}]*top:${story.safe!.top + 90}px`));
-    expect(html).toMatch(new RegExp(`footer\\{[^}]*bottom:${story.safe!.bottom}px`));
+  });
+
+  it('puts a story footer in the text column, never in a band across the picture', () => {
+    const story = body(buildPostLayout({ ...base, spec: resolveSpec({ spec: 'instagram-story' }), headline: 'H', footerLines: ['Docty Clinics', 'Call 98xxxxxx'] }));
+    expect(story).toContain('class="foot-inline"');
+    expect(story).toContain('Docty Clinics');
+    expect(story).not.toContain('<footer>');
+    const feed = body(buildPostLayout({ ...base, format: 'portrait', headline: 'H', footerLines: ['Docty Clinics'] }));
+    expect(feed).toContain('<footer>');
+    expect(feed).not.toContain('foot-inline');
+  });
+
+  it('centres a short column under the name instead of leaving space below the button', () => {
+    expect(buildPostLayout({ ...base, format: 'portrait', headline: 'H', items: [{ label: 'a' }], cta: 'Book' })).toContain('class="col balance"');
+    // Greetings and short canvases are centred whole already.
+    expect(buildPostLayout({ ...base, format: 'portrait', headline: 'Happy Diwali' })).not.toContain(' balance"');
   });
 
   it('marks optional lines with a drop order and ships the fit pass that uses it', () => {
@@ -115,5 +130,14 @@ describe('pickIcon', () => {
     expect(pickIcon('Something else')).toBe('check');
     expect(pickIcon('Liver', 'eye')).toBe('eye');
     expect(pickIcon('Liver', 'not-an-icon')).toBe('liver');
+  });
+});
+
+describe('buildPostLayout picture crop', () => {
+  it('centres by default, keeps the story crop high, and anchors on a given focus', () => {
+    expect(buildPostLayout({ ...base, headline: 'H', format: 'portrait' })).toContain('a.png") 50% 50%/cover');
+    expect(buildPostLayout({ ...base, headline: 'H', format: 'story' })).toContain('a.png") 50% 30%/cover');
+    expect(buildPostLayout({ ...base, headline: 'H', format: 'portrait', artworkFocus: { x: 72 } })).toContain('a.png") 72% 50%/cover');
+    expect(buildPostLayout({ ...base, headline: 'H', format: 'portrait', artworkFocus: { y: 400 } })).toContain('a.png") 50% 100%/cover');
   });
 });

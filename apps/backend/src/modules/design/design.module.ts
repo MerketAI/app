@@ -15,6 +15,7 @@ import { CreativeSpecsController } from './creative-specs.controller';
 import { PostDesignController } from './post-design.controller';
 import { PostDesignService } from './post-design.service';
 import { ArtDirectorService } from './art-director.service';
+import { StockImageService } from './stock-image.service';
 
 @Module({
   imports: [PrismaModule, CredentialsModule, SubscriptionsModule, UploadModule, AssetsModule, LibraryModule],
@@ -27,6 +28,7 @@ import { ArtDirectorService } from './art-director.service';
     ArtDirectorService,
     PostDesignService,
     ReelService,
+    StockImageService,
   ],
   exports: [DesignService, PostImageService, PostDesignService, ReelService],
 })

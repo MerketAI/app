@@ -51,6 +51,8 @@ export const CREDIT_COSTS: Record<string, number> = {
   AGENT_MESSAGE: 1,
   // Artwork calls a paid image model, so it costs more than a layout.
   ARTWORK_GENERATE: 25,
+  // A reviewed picture from the shared Quick Care library: no image model is called.
+  ARTWORK_LIBRARY: 5,
   VIDEO_GENERATE: 30,
   VIDEO_THUMBNAIL: 5,
   LINKEDIN_POST: 5,

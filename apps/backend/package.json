@@ -20,6 +20,7 @@
     "db:seed": "ts-node prisma/seed.ts",
     "db:studio": "prisma studio",
     "partner:create": "ts-node prisma/create-partner-app.ts",
+    "stock:seed": "ts-node prisma/seed-stock-images.ts",
     "db:migrate:status": "prisma migrate status",
     "assets:verify": "python scripts/verify-icons.py",
     "prebuild": "npm run build --prefix ../../packages/post-renderer",

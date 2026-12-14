@@ -190,3 +190,126 @@ describe('PostImageService.compose', () => {
     expect(library.store).not.toHaveBeenCalled();
   });
 });
+
+describe('PostImageService.compose with the Quick Care picture library', () => {
+  const make = (pick: any = { id: 's3', url: 'https://cdn.test/library/global/health-issue/dengue/1080/dengue-03.jpg', slug: 'qc-health-issue-dengue-03', category: 'health-issue', repeat: false, topic: 'dengue', scene: 'a mosquito net over a bed', focus: { x: 72 } }) => {
+    const deps = {
+      prisma: { userProfile: { findUnique: jest.fn().mockResolvedValue({ businessName: 'City Clinic', brandColors: '#0f766e' }) } },
+      images: {
+        generate: jest.fn().mockResolvedValue({ url: 'http://img.test/new.png', libraryId: 'gen1', provider: 'magnific', cached: false, warnings: [] }),
+        sanitiseSubject: jest.fn((s: string) => ({ subject: s, strippedNames: [] })),
+      },
+      renderer: { renderToImage: jest.fn().mockResolvedValue({ renderer: 'puppeteer', buffer: Buffer.from('png') }) },
+      library: { store: jest.fn().mockImplementation(async (_u: string, _f: any, filing: any) => ({ id: filing.kind, url: `http://cdn.test/${filing.kind}` })) },
+      subs: { consumeCredits: jest.fn().mockResolvedValue({}) },
+      designer: { isAvailable: jest.fn().mockResolvedValue(false), design: jest.fn() } as { isAvailable: jest.Mock; design: jest.Mock },
+      stock: { choose: jest.fn().mockResolvedValue(pick), commit: jest.fn().mockResolvedValue('stock-asset') },
+    };
+    const service = new PostImageService(deps.prisma as any, deps.images as any, deps.renderer as any, deps.library as any, deps.subs as any, deps.designer as any, deps.stock as any);
+    return { service, ...deps };
+  };
+  const brief = { headline: 'Protect your family from dengue', artDirection: { subject: 'a family at home', objective: 'awareness' as const } };
+
+  it('uses a fitting library picture instead of drawing one, at the library price', async () => {
+    const { service, images, stock, subs, renderer } = make();
+    const result = await service.compose('u1', { ...brief, libraryTopic: 'dengue' });
+    expect(stock.choose).toHaveBeenCalledWith('u1', expect.objectContaining({ topic: 'dengue', theme: result.theme, brandColour: '#0f766e', briefKey: expect.any(String) }));
+    // Recorded only after the charge went through.
+    expect(subs.consumeCredits.mock.invocationCallOrder[0]).toBeLessThan(stock.commit.mock.invocationCallOrder[0]);
+    expect(images.generate).not.toHaveBeenCalled();
+    expect(subs.consumeCredits).toHaveBeenCalledWith('u1', 'ARTWORK_LIBRARY');
+    expect(subs.consumeCredits).not.toHaveBeenCalledWith('u1', 'ARTWORK_GENERATE');
+    const html = renderer.renderToImage.mock.calls[0][0];
+    expect(html).toContain('dengue-03.jpg');
+    // The crop is anchored on the subject.
+    expect(html).toContain('dengue-03.jpg") 72% 50%/cover');
+    expect(result).toMatchObject({ provider: 'quick-care-library', artworkId: 'stock-asset' });
+    expect(result.sizes[0].made.pictureSource).toBe('library');
+    expect(result.warnings.join(' ')).toContain('Quick Care library');
+  });
+
+  it('draws a new picture when the library has nothing that fits', async () => {
+    const { service, images, subs } = make(null);
+    const result = await service.compose('u1', { ...brief, libraryTopic: 'dengue' });
+    expect(images.generate).toHaveBeenCalledTimes(1);
+    expect(subs.consumeCredits).toHaveBeenCalledWith('u1', 'ARTWORK_GENERATE');
+    expect(result.provider).toBe('magnific');
+  });
+
+  it('does not charge again when the same post asks for its picture again', async () => {
+    const { service, subs, images } = make({ id: 's3', url: 'https://cdn.test/x.jpg', slug: 's', category: 'health-issue', repeat: true, topic: 'dengue', scene: 's', focus: {} });
+    const result = await service.compose('u1', { ...brief, libraryTopic: 'dengue' });
+    expect(subs.consumeCredits).not.toHaveBeenCalled();
+    expect(images.generate).not.toHaveBeenCalled();
+    expect(result.warnings.join(' ')).toContain('no new picture charge');
+  });
+
+  it('gives the same post the same brief key, and a different post another', async () => {
+    const { service, stock } = make();
+    await service.compose('u1', { ...brief, libraryTopic: 'dengue' });
+    await service.compose('u1', { ...brief, libraryTopic: 'dengue', spec: 'instagram-story' });
+    await service.compose('u1', { ...brief, headline: 'Dengue: know the signs', libraryTopic: 'dengue' });
+    const keys = stock.choose.mock.calls.map((c: any[]) => c[1].briefKey);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it('skips the library without a named topic, when asked for a new picture, or given "none"', async () => {
+    for (const extra of [{}, { libraryTopic: 'dengue', newPicture: true }, { libraryTopic: 'none' }]) {
+      const { service, images, stock } = make();
+      await service.compose('u1', { ...brief, ...extra });
+      expect(stock.choose).not.toHaveBeenCalled();
+      expect(images.generate).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  describe('designer mode', () => {
+    const designed = { buffer: Buffer.from('designed'), model: 'gpt-image', attempts: 1, verification: { ok: true, transcript: 'T', imagery: 'a mosquito net', problems: [] } };
+    const designerOn = (deps: any) => {
+      deps.designer.isAvailable = jest.fn().mockResolvedValue(true);
+      deps.designer.design = jest.fn().mockResolvedValue(designed);
+    };
+
+    it('designs around a library picture, recorded but not charged as a picture', async () => {
+      const deps = make();
+      designerOn(deps);
+      const fetchSpy = jest.spyOn(require('./designer.service'), 'fetchInputImage').mockResolvedValue(Buffer.from('photo'));
+      const result = await deps.service.compose('u1', { ...brief, mode: 'designer', libraryTopic: 'dengue' });
+      expect(fetchSpy).toHaveBeenCalledWith('https://cdn.test/library/global/health-issue/dengue/1080/dengue-03.jpg');
+      expect(deps.designer.design.mock.calls[0][0]).toMatchObject({ photo: Buffer.from('photo') });
+      expect(deps.stock.commit).toHaveBeenCalledTimes(1);
+      expect(deps.images.generate).not.toHaveBeenCalled();
+      expect(deps.subs.consumeCredits).toHaveBeenCalledWith('u1', 'DESIGN_GENERATE');
+      expect(deps.subs.consumeCredits).not.toHaveBeenCalledWith('u1', 'ARTWORK_LIBRARY');
+      expect(result.sizes[0].made.pictureSource).toBe('library');
+      expect(result.warnings.join(' ')).toContain('Quick Care library');
+      fetchSpy.mockRestore();
+    });
+
+    it('lets the image model draw when the library picture cannot be fetched, and records nothing', async () => {
+      const deps = make();
+      designerOn(deps);
+      const fetchSpy = jest.spyOn(require('./designer.service'), 'fetchInputImage').mockRejectedValue(new Error('404'));
+      const result = await deps.service.compose('u1', { ...brief, mode: 'designer', libraryTopic: 'dengue' });
+      expect(deps.designer.design.mock.calls[0][0].photo).toBeUndefined();
+      expect(deps.stock.commit).not.toHaveBeenCalled();
+      expect(result.warnings.join(' ')).toContain('could not be used');
+      fetchSpy.mockRestore();
+    });
+
+    it('draws its own picture without a named topic', async () => {
+      const deps = make();
+      designerOn(deps);
+      await deps.service.compose('u1', { ...brief, mode: 'designer' });
+      expect(deps.stock.choose).not.toHaveBeenCalled();
+      expect(deps.designer.design.mock.calls[0][0].photo).toBeUndefined();
+    });
+  });
+
+  it('still reuses a named library asset first', async () => {
+    const { service, stock } = make();
+    (service as any).library.get = jest.fn().mockResolvedValue({ id: 'art1', mediaType: 'image', url: 'http://lib.test/art1.png', scene: 's' });
+    await service.compose('u1', { ...brief, artworkId: 'art1', libraryTopic: 'dengue' });
+    expect(stock.choose).not.toHaveBeenCalled();
+  });
+});
