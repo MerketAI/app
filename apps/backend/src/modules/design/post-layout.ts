@@ -62,11 +62,19 @@ export interface PostCopy {
   finePrint?: string;
 }
 
+/** A background-position percentage, clamped so a bad value can't push the subject off the canvas. */
+function focusPercent(value: number | undefined, fallback: number): string {
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : fallback;
+  return `${n}%`;
+}
+
 export interface PostLayoutInput extends PostCopy {
   /** The canvas: a resolved spec, or a legacy format name. */
   spec?: CreativeSpec;
   format?: PostFormat;
   artworkUrl: string;
+  /** Where the picture's subject sits, in percent, so each crop keeps it in view. */
+  artworkFocus?: { x?: number; y?: number };
   businessName?: string;
   colour?: string;
   logoUrl?: string;
@@ -368,7 +376,7 @@ ${fontImport(theme.type, scripts.families)}
 html,body{margin:0;padding:0;overflow:hidden}
 body{width:${width}px;height:${height}px;font-family:var(--body);color:var(--text)}
 .stage{position:relative;width:${width}px;height:${height}px;overflow:hidden;background:var(--bg)}
-.photo{position:absolute;z-index:1;${photo};background:url("${esc(input.artworkUrl)}") center ${family === 'story' ? '30%' : 'center'}/cover no-repeat}
+.photo{position:absolute;z-index:1;${photo};background:url("${esc(input.artworkUrl)}") ${focusPercent(input.artworkFocus?.x, 50)} ${focusPercent(input.artworkFocus?.y, family === 'story' ? 30 : 50)}/cover no-repeat}
 .col{position:absolute;z-index:2;left:${left}px;top:${top}px;bottom:${colMaxBottom}px;width:${colWidth}px;display:flex;flex-direction:column;justify-content:${g.centre || sparse ? 'center' : 'flex-start'};gap:calc(var(--u)*${g.centre ? 14 : 22}*var(--k))}
 .logo{flex:none;height:calc(var(--u)*80);display:flex;align-items:center}
 .logo img{max-height:100%;max-width:calc(var(--u)*260);object-fit:contain}

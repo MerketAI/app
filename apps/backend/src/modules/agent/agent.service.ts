@@ -13,6 +13,7 @@ import { PostImageService } from '../design/post-image.service';
 import { ReelService } from '../design/reel.service';
 import { CREATIVE_SPECS, SPEC_IDS } from '../design/creative-specs';
 import { THEME_IDS, THEMES } from '../design/post-themes';
+import { STOCK_TOPIC_SLUGS } from '../design/stock-topics';
 import { bookingLinks } from '../design/qr';
 import { healthDaysBetween, isoDate, seasonalTopicsBetween } from '../content/health-calendar';
 import { istDate, plannedInstant } from '../content/content-calendar.service';
@@ -178,6 +179,15 @@ const TOOLS: any[] = [
           items: { type: 'string' },
           maxItems: 3,
           description: 'Attached images to follow for style, colours and layout ideas (designer mode). Never copied.',
+        },
+        library_topic: {
+          type: 'string',
+          enum: [...STOCK_TOPIC_SLUGS, 'none'],
+          description: 'What the post is about, from Quick Care\'s reviewed picture library (specialities, treatments, health issues, health days and campaigns). A fitting picture from it is used in about a second, for less than drawing one; the brief still guides which one. Use "none" when no topic fits or the picture must show something specific.',
+        },
+        new_picture: {
+          type: 'boolean',
+          description: 'Draw a new picture even though the library has one for this topic, e.g. when the provider asks for a fresh or different picture.',
         },
         artwork_id: {
           type: 'string',
@@ -606,6 +616,8 @@ export class AgentService {
           logoUrl: input.logo_url,
           referenceUrls: input.reference_urls,
           artworkId: input.artwork_id,
+          libraryTopic: input.library_topic,
+          newPicture: input.new_picture === true,
           spec: input.spec,
           specs: input.specs,
           platform: input.platform,

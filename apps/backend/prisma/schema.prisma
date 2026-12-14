@@ -1257,6 +1257,51 @@ model LibraryAsset {
   @@map("library_assets")
 }
 
+/// Quick Care's shared, reviewed picture library: text-free backgrounds for
+/// healthcare posts, tagged by topic (speciality, treatment, health issue,
+/// event, campaign). Not owned by any provider; a post uses one before paying
+/// an image model to draw a new picture. Seeded by scripts/seed-stock-images.ts.
+model StockImage {
+  id           String   @id @default(uuid())
+  /// Stable id from the library index, e.g. "qc-health-issue-dengue-03".
+  slug         String   @unique
+  /// speciality | treatment | health-issue | event | campaign
+  category     String
+  /// Topic slug from the library taxonomy, e.g. "dengue", "world-heart-day".
+  topic        String
+  /// photo | 3d | illustration | photo-flatlay | photo+3d
+  type         String
+  /// The post theme it suits: clinical-clean, warm-community, festive...
+  style        String?
+  mood         String?
+  colours      String[] @default([])
+  /// The picture's dominant colour, for matching a provider's brand colour.
+  dominantHex  String?  @map("dominant_hex")
+  people       String?
+  /// Where the empty space is (top | left | right | bottom | centre); the subject sits opposite.
+  textSafeArea String?  @map("text_safe_area")
+  /// all-year | monsoon | winter | summer | a date such as "jun-14"
+  season       String?
+  /// Original file, and a 1080-px-wide copy that posts render from.
+  url          String
+  url1080      String   @map("url_1080")
+  width        Int?
+  height       Int?
+  prompt       String?
+  /// Review note kept for audit; flagged pictures start inactive.
+  qaFlag       String?  @map("qa_flag")
+  active       Boolean  @default(true)
+  source       String   @default("magnific")
+  sourceId     String?  @map("source_id")
+  usageCount   Int      @default(0) @map("usage_count")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@index([topic, active])
+  @@index([category])
+  @@map("stock_images")
+}
+
 model AgentMessage {
   id             String   @id @default(uuid())
   conversationId String   @map("conversation_id")

@@ -117,3 +117,12 @@ describe('pickIcon', () => {
     expect(pickIcon('Liver', 'not-an-icon')).toBe('liver');
   });
 });
+
+describe('buildPostLayout picture crop', () => {
+  it('centres by default, keeps the story crop high, and anchors on a given focus', () => {
+    expect(buildPostLayout({ ...base, headline: 'H', format: 'portrait' })).toContain('a.png") 50% 50%/cover');
+    expect(buildPostLayout({ ...base, headline: 'H', format: 'story' })).toContain('a.png") 50% 30%/cover');
+    expect(buildPostLayout({ ...base, headline: 'H', format: 'portrait', artworkFocus: { x: 72 } })).toContain('a.png") 72% 50%/cover');
+    expect(buildPostLayout({ ...base, headline: 'H', format: 'portrait', artworkFocus: { y: 400 } })).toContain('a.png") 50% 100%/cover');
+  });
+});

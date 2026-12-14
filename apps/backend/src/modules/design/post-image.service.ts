@@ -12,14 +12,22 @@ import { DesignerService, fetchInputImage } from './designer.service';
 import { campaignFromFolder, isBookableUrl, qrBox, qrPlatePage, qrSpaceWords, qrSvg, trackedUrl } from './qr';
 import * as sharp from 'sharp';
 import { scriptFonts } from './templates/tokens';
+import { StockImageService } from './stock-image.service';
 
-type Artwork = { url: string; libraryId?: string; provider: string; cached: boolean; warnings: string[]; scene: string };
+type Artwork = { url: string; libraryId?: string; provider: string; cached: boolean; warnings: string[]; scene: string; focus?: { x?: number; y?: number } };
 
 export interface PostImageInput extends PostCopy {
   /** What the picture shows. Drawn by the image model, which never draws text. */
   scene?: string;
   /** Reuse a picture already in the library instead of drawing a new one. */
   artworkId?: string;
+  /**
+   * The Quick Care picture-library topic the post is about (e.g. "dengue"), or
+   * "none". A fitting reviewed picture is used before a new one is drawn.
+   */
+  libraryTopic?: string;
+  /** Draw a new picture even when the picture library has one that fits. */
+  newPicture?: boolean;
   /** One placement from creative-specs (e.g. "instagram-feed-portrait"). */
   spec?: string;
   /** Several placements, all rendered from the same picture. */
@@ -178,6 +186,7 @@ export class PostImageService {
     private library: LibraryService,
     private subscriptions: SubscriptionsService,
     private designer: DesignerService,
+    private stock?: StockImageService,
   ) {}
 
   async compose(userId: string, rawInput: PostImageInput): Promise<PostImageResult> {
@@ -329,6 +338,7 @@ export class PostImageService {
         colour,
         logoUrl: input.logoUrl || profile?.logoUrl || undefined,
         artworkUrl: artwork.url,
+        artworkFocus: artwork.focus,
         qrSvg: code,
       });
       const rendered = await this.renderer.renderToImage(html, spec.width, spec.height, 'png');
@@ -389,7 +399,7 @@ export class PostImageService {
           // The layout places the copy exactly as given, minus anything the fit pass dropped.
           text: copyText(input) + (dropped.length ? ` (left out at this size: ${dropped.join(', ')})` : ''),
           picture: artwork.scene,
-          pictureSource: input.artworkId ? 'library' : 'new',
+          pictureSource: input.artworkId || artwork.provider === 'quick-care-library' ? 'library' : 'new',
           logo:
             (input.logoUrl || profile?.logoUrl) && input.logo !== 'none' && input.logo !== 'reserve'
               ? 'placed'
@@ -455,6 +465,7 @@ export class PostImageService {
     filing: { folder?: string; tags?: string[] },
   ): Promise<Artwork> {
     let artwork: Artwork;
+    let stockPick: Awaited<ReturnType<StockImageService['pick']>> = null;
     if (input.artworkId) {
       const picked = await this.library.get(userId, input.artworkId);
       if (!['image', 'gif'].includes(picked.mediaType)) {
@@ -467,6 +478,26 @@ export class PostImageService {
         cached: true,
         warnings: ['Reused a picture from the library (no new image charge).'],
         scene: picked.scene || input.scene || '',
+      };
+    } else if (
+      this.stock && !input.newPicture && input.libraryTopic !== 'none' &&
+      (stockPick = await this.stock.pick(userId, {
+        topic: input.libraryTopic,
+        text: [input.libraryTopic, direction?.occasion, direction?.subject, copyText(input)].filter(Boolean).join(' '),
+        theme: themeId,
+        direction,
+        brandColour: colour,
+      }))
+    ) {
+      await this.subscriptions.consumeCredits(userId, 'ARTWORK_LIBRARY');
+      artwork = {
+        url: stockPick.url,
+        libraryId: stockPick.libraryId,
+        provider: 'quick-care-library',
+        cached: true,
+        warnings: [`Used a reviewed picture from the Quick Care library (${stockPick.topic.replace(/-/g, ' ')}) instead of drawing one. Ask for a new picture if it doesn't suit.`],
+        scene: stockPick.scene,
+        focus: stockPick.focus,
       };
     } else {
       // Names come out of the subject before it is lowercased into the prompt,
