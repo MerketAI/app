@@ -13,6 +13,9 @@
  *
  * Flagged pictures (qa.flag in the index) start inactive unless
  * --include-flagged is given; switch them on one by one after a look.
+ * Whether a picture is on or off is only set when its row is first created,
+ * so a choice made by hand survives a re-run - which also means a picture
+ * flagged in a later index stays on until it is switched off by hand.
  *
  * Storage uses the same R2/S3 settings as the API (admin credentials or env),
  * so run it with the API's DATABASE_URL and CREDENTIALS_ENCRYPTION_KEY.

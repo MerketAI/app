@@ -11,6 +11,7 @@ import { ArtDirection, composeArtPrompt, pickTheme, PostTheme, ThemeId, THEMES }
 import { DesignerService, fetchInputImage } from './designer.service';
 import { campaignFromFolder, isBookableUrl, qrBox, qrPlatePage, qrSpaceWords, qrSvg, trackedUrl } from './qr';
 import * as sharp from 'sharp';
+import { createHash } from 'crypto';
 import { scriptFonts } from './templates/tokens';
 import { StockImageService } from './stock-image.service';
 
@@ -465,7 +466,8 @@ export class PostImageService {
     filing: { folder?: string; tags?: string[] },
   ): Promise<Artwork> {
     let artwork: Artwork;
-    let stockPick: Awaited<ReturnType<StockImageService['pick']>> = null;
+    let stockPick: Awaited<ReturnType<StockImageService['choose']>> = null;
+    const briefKey = createHash('sha256').update(`${input.libraryTopic}|${input.headline}`).digest('hex').slice(0, 16);
     if (input.artworkId) {
       const picked = await this.library.get(userId, input.artworkId);
       if (!['image', 'gif'].includes(picked.mediaType)) {
@@ -480,22 +482,28 @@ export class PostImageService {
         scene: picked.scene || input.scene || '',
       };
     } else if (
-      this.stock && !input.newPicture && input.libraryTopic !== 'none' &&
-      (stockPick = await this.stock.pick(userId, {
+      this.stock && input.libraryTopic && input.libraryTopic !== 'none' && !input.newPicture &&
+      (stockPick = await this.stock.choose(userId, {
         topic: input.libraryTopic,
-        text: [input.libraryTopic, direction?.occasion, direction?.subject, copyText(input)].filter(Boolean).join(' '),
+        briefKey,
         theme: themeId,
         direction,
         brandColour: colour,
       }))
     ) {
-      await this.subscriptions.consumeCredits(userId, 'ARTWORK_LIBRARY');
+      // Charged before anything is recorded, so a refused charge leaves no trace.
+      if (!stockPick.repeat) await this.subscriptions.consumeCredits(userId, 'ARTWORK_LIBRARY');
+      const libraryId = await this.stock.commit(userId, stockPick, briefKey);
       artwork = {
         url: stockPick.url,
-        libraryId: stockPick.libraryId,
+        libraryId,
         provider: 'quick-care-library',
         cached: true,
-        warnings: [`Used a reviewed picture from the Quick Care library (${stockPick.topic.replace(/-/g, ' ')}) instead of drawing one. Ask for a new picture if it doesn't suit.`],
+        warnings: [
+          stockPick.repeat
+            ? 'Reused this post\'s picture from the Quick Care library (no new picture charge).'
+            : `Used a reviewed picture from the Quick Care library (${stockPick.topic.replace(/-/g, ' ')}) instead of drawing one. Ask for a new picture if it doesn't suit.`,
+        ],
         scene: stockPick.scene,
         focus: stockPick.focus,
       };

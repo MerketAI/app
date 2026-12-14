@@ -6,9 +6,13 @@ import { STOCK_TOPICS, StockTopic } from './stock-topics';
 
 /** What the library hands the layout engine: the picture and where its subject sits. */
 export interface StockPick {
+  id: string;
   url: string;
-  libraryId?: string;
   slug: string;
+  category: string;
+  /** The same post asked for again: the picture it already has, not charged twice. */
+  repeat: boolean;
+  prompt?: string;
   topic: string;
   scene: string;
   /** Background position in percent, so a crop keeps the subject in view. */
@@ -18,8 +22,11 @@ export interface StockPick {
 export interface StockRequest {
   /** A topic slug the assistant named, or "none" to skip the library. */
   topic?: string;
-  /** Words to find a topic in when none was named: headline, subject, occasion. */
-  text: string;
+  /**
+   * Identifies the post (topic + headline). Asking again for the same post,
+   * e.g. its story size, gets the same picture at no charge.
+   */
+  briefKey: string;
   theme: ThemeId;
   direction?: ArtDirection;
   /** The provider's brand colour (#rrggbb). */
@@ -58,30 +65,15 @@ const SEASON_MONTHS: Record<string, number[]> = {
   winter: [11, 12, 1, 2],
 };
 
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
- * The topic a post is about: the one the assistant named, or the topic whose
- * words best match the brief. Longer phrases win ("world heart day" beats "heart").
+ * The library topic the assistant named. Topics are never guessed from the
+ * brief's words: ordinary copy ("a family at home", "visit our new clinic")
+ * matches the wrong topic too often, and a wrong picture is worse than a new one.
  */
-export function resolveStockTopic(named: string | undefined, text: string): StockTopic | null {
-  if (named === 'none') return null;
-  if (named) {
-    const exact = STOCK_TOPICS.find((t) => t.slug === named.trim().toLowerCase());
-    if (exact) return exact;
-  }
-  const haystack = ` ${String(text || '').toLowerCase().replace(/[^a-z0-9'/\s-]+/g, ' ').replace(/\s+/g, ' ')} `;
-  let best: { topic: StockTopic; score: number } | null = null;
-  for (const topic of STOCK_TOPICS) {
-    let score = 0;
-    for (const keyword of topic.keywords) {
-      if (new RegExp(`(^|[\\s-])${escapeRegex(keyword)}(?=[\\s-]|$)`).test(haystack)) {
-        score = Math.max(score, keyword.split(/\s+/).length);
-      }
-    }
-    if (score && (!best || score > best.score)) best = { topic, score };
-  }
-  return best?.topic || null;
+export function resolveStockTopic(named: string | undefined): StockTopic | null {
+  const slug = String(named || '').trim().toLowerCase();
+  if (!slug || slug === 'none') return null;
+  return STOCK_TOPICS.find((t) => t.slug === slug) || null;
 }
 
 /** 0 (identical) to 1 (opposite) between two #rrggbb colours. */
@@ -150,8 +142,9 @@ export class StockImageService {
     private library: LibraryService,
   ) {}
 
-  async pick(userId: string, request: StockRequest): Promise<StockPick | null> {
-    const topic = resolveStockTopic(request.topic, request.text);
+  /** Chooses a picture without recording anything; call commit() once it is paid for. */
+  async choose(userId: string, request: StockRequest): Promise<StockPick | null> {
+    const topic = resolveStockTopic(request.topic);
     if (!topic) {
       this.logger.log(`library miss: no topic (named=${request.topic || '-'})`);
       return null;
@@ -172,16 +165,43 @@ export class StockImageService {
       return null;
     }
 
-    // Leave out what this provider was shown recently, unless that leaves nothing.
-    const recent = await this.prisma.libraryAsset.findMany({
-      where: { userId, source: STOCK_SOURCE },
-      orderBy: { updatedAt: 'desc' },
-      take: STOCK_REPEAT_WINDOW,
-      select: { url: true },
-    }).catch(() => [] as { url: string }[]);
-    const seen = new Set(recent.map((r) => r.url));
-    const fresh = candidates.filter((c) => !seen.has(c.url1080));
-    const pool = fresh.length ? fresh : candidates;
+    // Newest first.
+    const recent = await this.prisma.libraryAsset
+      .findMany({
+        where: { userId, source: STOCK_SOURCE },
+        orderBy: { updatedAt: 'desc' },
+        take: STOCK_REPEAT_WINDOW,
+        select: { url: true, metadata: true },
+      })
+      .catch(() => [] as { url: string; metadata: unknown }[]);
+
+    const toPick = (image: Candidate, repeat: boolean): StockPick => ({
+      id: image.id,
+      url: image.url1080,
+      slug: image.slug,
+      category: topic.category,
+      repeat,
+      prompt: image.prompt || undefined,
+      topic: topic.slug,
+      scene: image.prompt || topic.slug.replace(/-/g, ' '),
+      focus: focusFor(image.textSafeArea),
+    });
+
+    // The same post asked for again (another size, a retry) keeps its picture.
+    const same = recent.find((r) => (r.metadata as { briefKey?: string } | null)?.briefKey === request.briefKey);
+    const again = same && candidates.find((c) => c.url1080 === same.url);
+    if (again) {
+      this.logger.log(`library repeat: topic=${topic.slug} slug=${again.slug}`);
+      return toPick(again, true);
+    }
+
+    // Leave out what this provider was given recently; once everything was,
+    // reuse the one given longest ago, never the last post's picture.
+    const age = new Map(recent.map((r, i) => [r.url, i]));
+    const fresh = candidates.filter((c) => !age.has(c.url1080));
+    const pool = fresh.length
+      ? fresh
+      : [candidates.reduce((oldest, c) => ((age.get(c.url1080) ?? 0) > (age.get(oldest.url1080) ?? 0) ? c : oldest))];
 
     const month = new Date().getMonth() + 1;
     const ranked = pool
@@ -190,33 +210,31 @@ export class StockImageService {
     // One of the best few, so two clinics asking the same thing rarely get the same picture.
     const top = ranked.slice(0, Math.min(3, ranked.length));
     const chosen = top[Math.floor(this.random() * top.length)]?.image || ranked[0].image;
+    this.logger.log(`library hit: topic=${topic.slug} slug=${chosen.slug} pool=${pool.length}/${candidates.length}`);
+    return toPick(chosen, false);
+  }
 
+  /** Files the chosen picture in the provider's library and counts the use. Returns the library id. */
+  async commit(userId: string, pick: StockPick, briefKey: string): Promise<string | undefined> {
     const filed = await this.library.recordQuietly(userId, {
       kind: 'stock',
-      folder: `stock/${topic.category}/${topic.slug}`,
-      title: `${topic.slug.replace(/-/g, ' ')} (Quick Care library)`,
-      tags: ['quick-care-library', topic.category, topic.slug],
-      url: chosen.url1080,
-      storageKey: `library/global/${chosen.slug}`,
+      folder: `stock/${pick.category}/${pick.topic}`,
+      title: `${pick.topic.replace(/-/g, ' ')} (Quick Care library)`,
+      tags: ['quick-care-library', pick.category, pick.topic],
+      url: pick.url,
+      storageKey: `library/global/${pick.slug}`,
       mimeType: 'image/jpeg',
       extension: 'jpg',
       source: STOCK_SOURCE,
-      prompt: chosen.prompt || undefined,
-      scene: chosen.prompt || undefined,
-      metadata: { stockImageId: chosen.id, slug: chosen.slug, topic: topic.slug },
+      prompt: pick.prompt,
+      scene: pick.prompt,
+      metadata: { stockImageId: pick.id, slug: pick.slug, topic: pick.topic, briefKey },
     });
-    await this.prisma.stockImage
-      .update({ where: { id: chosen.id }, data: { usageCount: { increment: 1 } } })
-      .catch(() => undefined);
-
-    this.logger.log(`library hit: topic=${topic.slug} slug=${chosen.slug} pool=${pool.length}/${candidates.length}`);
-    return {
-      url: chosen.url1080,
-      libraryId: filed?.id,
-      slug: chosen.slug,
-      topic: topic.slug,
-      scene: chosen.prompt || topic.slug.replace(/-/g, ' '),
-      focus: focusFor(chosen.textSafeArea),
-    };
+    if (!pick.repeat) {
+      await this.prisma.stockImage
+        .update({ where: { id: pick.id }, data: { usageCount: { increment: 1 } } })
+        .catch(() => undefined);
+    }
+    return filed?.id;
   }
 }
