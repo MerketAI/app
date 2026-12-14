@@ -305,7 +305,10 @@ export function buildPostLayout(input: PostLayoutInput): string {
   const footerLines = [...(input.footerLines || []), ...(input.footer ? [input.footer] : [])].filter(Boolean).slice(0, 4);
   const logoMode = input.logo || (input.logoUrl ? 'show' : 'none');
   const hasFooter = footerLines.length > 0 || !!input.finePrint;
-  const footerHeight = !hasFooter ? 0 : g.footer[footerLines.length > 2 ? 1 : 0];
+  // A story's footer band would run across the picture (it sits above the app's reply
+  // bar, over the photo), so a story carries its footer lines in the text column instead.
+  const inlineFooter = family === 'story' && hasFooter;
+  const footerHeight = !hasFooter || inlineFooter ? 0 : g.footer[footerLines.length > 2 ? 1 : 0];
   // A greeting or announcement (no cards or price, a line or two) would sit at the top of an empty
   // column; centre it instead.
   const sparse = !items.length && points.length <= 2 && !input.price;
@@ -335,9 +338,14 @@ export function buildPostLayout(input: PostLayoutInput): string {
     input.itemsNote ? `<div class="items-note" data-drop="1">${esc(input.itemsNote)}</div>` : '',
     points.length ? `<div class="rows" data-drop="3">${points.join('')}</div>` : '',
     input.cta ? `<div class="cta-wrap"><div class="cta"><span>${esc(input.cta)}</span>${svg('arrow', 'ico cta-ico')}</div></div>` : '',
+    inlineFooter
+      ? `<div class="foot-inline">${footerLines
+          .map((line, i) => `<div class="foot-line${i === 0 ? ' first' : ''}">${svg(footerIcon(line, i), 'ico foot-ico')}<span>${esc(line)}</span></div>`)
+          .join('')}${input.finePrint ? `<div class="fine">${esc(input.finePrint)}</div>` : ''}</div>`
+      : '',
   ].filter(Boolean).join('\n');
 
-  const footer = hasFooter
+  const footer = hasFooter && !inlineFooter
     ? `<footer><div class="foot-lines">${footerLines
         .map((line, i) => `<div class="foot-line${i === 0 ? ' first' : ''}">${svg(footerIcon(line, i), 'ico foot-ico')}<span>${esc(line)}</span></div>`)
         .join('')}</div>${input.finePrint ? `<div class="fine">${esc(input.finePrint)}</div>` : ''}</footer>`
@@ -378,6 +386,14 @@ body{width:${width}px;height:${height}px;font-family:var(--body);color:var(--tex
 .stage{position:relative;width:${width}px;height:${height}px;overflow:hidden;background:var(--bg)}
 .photo{position:absolute;z-index:1;${photo};background:url("${esc(input.artworkUrl)}") ${focusPercent(input.artworkFocus?.x, 50)} ${focusPercent(input.artworkFocus?.y, family === 'story' ? 30 : 50)}/cover no-repeat}
 .col{position:absolute;z-index:2;left:${left}px;top:${top}px;bottom:${colMaxBottom}px;width:${colWidth}px;display:flex;flex-direction:column;justify-content:${g.centre || sparse ? 'center' : 'flex-start'};gap:calc(var(--u)*${g.centre ? 14 : 22}*var(--k))}
+/* The name stays at the top; the rest is centred in the space left, so a short brief leaves no empty block under the button. */
+.col.balance>h1{margin-top:auto}
+.col.balance>:last-child{margin-bottom:auto}
+.foot-inline{display:flex;flex-direction:column;gap:calc(var(--u)*8);padding-top:calc(var(--u)*6);color:var(--text)}
+.foot-inline .foot-line{white-space:normal}
+.foot-inline .foot-line.first{color:var(--ink)}
+.foot-inline .foot-ico{color:var(--c)}
+.foot-inline .fine{align-self:flex-start;padding-bottom:0}
 .logo{flex:none;height:calc(var(--u)*80);display:flex;align-items:center}
 .logo img{max-height:100%;max-width:calc(var(--u)*260);object-fit:contain}
 .brand{font-family:var(--display);font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--c);font-size:calc(var(--u)*22*var(--k))}
@@ -418,7 +434,7 @@ ${scriptCss}
 </style></head><body><div class="stage ${family} theme-${theme.id}" data-spec="${esc(spec.id)}">
 ${decorationLayer(theme)}
 <div class="photo"></div>
-<div class="col${g.cardsInRow ? ' in-row' : ''}">
+<div class="col${g.cardsInRow ? ' in-row' : ''}${g.centre || sparse ? '' : ' balance'}">
 ${column}
 </div>
 ${footer}
